@@ -501,6 +501,13 @@ button.gapc.tsel.on .tgo{transform:rotate(90deg);opacity:.9}
 .lic .rb{width:min(46vw,200px);height:auto}
 .lic .lbub{position:relative;max-width:min(88vw,380px);background:#fff;border:2px solid var(--line,#E3DDCF);border-radius:22px;padding:16px 20px;font-weight:800;font-size:clamp(18px,4.6vw,24px);line-height:1.35;color:var(--ink,#2B2B3A)}
 .lic .lbub::before{content:"";position:absolute;left:50%;top:-10px;width:18px;height:18px;background:#fff;border-left:2px solid var(--line,#E3DDCF);border-top:2px solid var(--line,#E3DDCF);transform:translateX(-50%) rotate(45deg)}
+
+/* öğrenci kodu girişi */
+.codev .rb{width:min(40vw,170px);height:auto}
+.codein{width:min(80vw,320px);font:inherit;font-weight:900;font-size:clamp(26px,6vw,36px);text-align:center;letter-spacing:.12em;text-transform:uppercase;padding:14px 16px;border:3px solid var(--line,#E3DDCF);border-radius:20px;background:#fff;color:var(--ink,#2B2B3A);outline:none}
+.codein:focus{border-color:#8FB4E3}
+.codein.bad{border-color:#E5434F;animation:shake .4s}
+@keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
 </style>
 </head>
 <body>
@@ -830,6 +837,12 @@ const STORE_KEY = 'zekaoyunlari.v3';   // v3: yeni soru aileleri + temiz başlan
 /* ---- sürüm süresi: her cihazda İLK AÇILIŞTAN LISANS_GUN (14) gün sonra kapanır. Web sürümünde yayın klasöründeki lisans.json
    {"gun":14} ya da {"bitis":"YYYY-AA-GG"} (herkes için sabit tarih) ile süre uzatılıp kısaltılabilir; erişilemezse son bilinen değer geçerli olur.
    Saat geri alınırsa en son görülen zaman esas alınır. */
+/* ---- öğretmen takibi: öğrencinin özeti (kod, çözülen soru, konu başarısı, denemeler) Google Sheets'e gönderilir.
+   SYNC_URL = Google Apps Script web uygulaması adresi (tools/google-sheets/KURULUM.md); boşsa gönderim kapalıdır. SYNC_KEY betikteki ANAHTAR ile aynı olmalı. */
+const SYNC_URL = 'https://script.google.com/macros/s/AKfycbyKy7k9W_iqZVkAxbK4BsJGQpI2fUV002-XcU7VMlklxwCD-5B8ZQTE-uSY5zo-qmHv/exec';
+const SYNC_KEY = 'rb-bilsem-2026';
+const APP_VER = '1.1';
+
 const LISANS_GUN = 14;
 const LISANS_KESIN = '2027-01-04';   // ne olursa olsun bu günden sonra kapanır (veri silme, gizli sekme, yeniden kurulum işe yaramaz); lisans.json "kesin" ile web'de değiştirilebilir
 let lisansOfs = null;   // sunucu saati - cihaz saati (ms); henüz alınamadıysa null
@@ -968,7 +981,7 @@ let db = (() => {
   try { const d = JSON.parse(localStorage.getItem(STORE_KEY)); if (d && d.students) return d; } catch (e) { /* ilk açılış */ }
   return { v: 1, last: '', mute: false, students: {} };
 })();
-const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { /* gizli sekme */ } };
+const save = () => { try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { /* gizli sekme */ } syncSoon(); };
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const LEGACY_TOPICS = [   // yalnız mini oyunların kartları için
@@ -1309,6 +1322,7 @@ function settingsView() {
       <button class="srow" data-act="mute"><span>Sesli okuma</span><span class="sw${db.mute ? '' : ' on'}" role="switch" aria-checked="${!db.mute}"><i></i></span></button>
       <div class="srow grade"><span>Sınıf</span><span class="gsel">${[1, 2, 3].map(g => `<button class="gbtn${(db.grade || 1) === g ? ' on' : ''}" data-act="grade" data-g="${g}">${g}</button>`).join('')}</span></div>
       <h2 class="sec">Veli / Öğretmen</h2>
+      <button class="srow" data-act="code"><span>Öğrenci kodu</span><span class="chip-btn">${esc(db.code || '-')}</span></button>
       <button class="srow" data-act="report"><span>Gelişim raporu</span>${icon('next')}</button>
       <button class="srow" data-act="copy"><span>Veli özetini kopyala</span>${icon('next')}</button>
       <button class="srow danger" data-act="reset"><span>Kayıtları sil (yeni öğrenci)</span>${icon('next')}</button>
@@ -1402,7 +1416,37 @@ const exams = () => (db.students[ME] && db.students[ME].exams) || [];
 const qById = id => content.questions.find(q => q.id === id);
 let examTimer = 0;
 const clockText = sec => { sec = Math.max(0, sec); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); };
-function entry() { homeView(); }   // başlangıç sınavı yapılmadan menüde yalnız Başla açıktır (diğerleri kilitli)
+/* ------------------------------------------------------------------ öğretmen takibi (Google Sheets) */
+const cihazId = () => { try { let d = localStorage.getItem('rb.dev'); if (!d) { d = Math.random().toString(36).slice(2, 8); localStorage.setItem('rb.dev', d); } return d; } catch (e) { return 'x'; } };
+function snapshot() {
+  const st = stats(ME), L = logOf(ME), ex = exams(), ts = L.map(e => e.ts).filter(Boolean);
+  const ms = L.reduce((n, e) => n + (e.ms > 0 && e.ms < 300000 ? e.ms : 0), 0);
+  let rd = 0, rt = 0; content.topics.forEach(t => { const p = roadProgress(t.id); rd += p.done; rt += p.total; });
+  return {
+    key: SYNC_KEY, kod: db.code, cihaz: cihazId(), surum: APP_VER, ts: Date.now(), sinif: db.grade || 1,
+    cevap: L.length, benzersiz: st.asked, dogru: st.ok, acik: st.open, gun: new Set(ts.map(t => new Date(t).toDateString())).size,
+    dk: Math.round(ms / 60000), son: ts.length ? Math.max(...ts) : 0, rozet: BADGES.filter(b => L.length >= b.n).length, yol: { done: rd, total: rt },
+    deneme: ex.map(e => ({ ts: e.ts, ok: e.ok, total: e.total, dk: Math.round(e.secs / 60), konu: Object.fromEntries(Object.entries(e.topics || {}).map(([k, v]) => [k, [v.ok, v.n]])) })),
+    konu: st.rows.map(r => ({ id: r.t.id, ad: r.t.name, asked: r.asked, ok: r.ok, acik: r.open, sn: r.msn ? Math.round(r.ms / r.msn / 1000) : 0,
+      zayif: Object.entries(r.skills).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => (r.t.skills[k] || k) + ' (' + n + ')') })),
+  };
+}
+let syncT = null;
+function syncPost() {
+  clearTimeout(syncT); syncT = null;
+  if (!SYNC_URL || !db.code || !content) return;
+  try { fetch(SYNC_URL, { method: 'POST', mode: 'no-cors', keepalive: true, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(snapshot()) }).catch(() => {}); } catch (e) { /* çevrimdışı: sonraki kayıtta tam özet yeniden gider */ }
+}
+function syncSoon() { if (SYNC_URL && !syncT) syncT = setTimeout(syncPost, 15000); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) syncPost(); });
+addEventListener('online', syncPost);
+
+/* öğrenci kodu: öğretmen ilk açılışta yazar; tabloda bu kodla izlenir */
+function codeView() {
+  view(`<div class="center codev">${MASCOT}<input id="codein" class="codein" type="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="12" placeholder="Kod" value="${esc(db.code || '')}"><button class="btn big" data-act="codeok">Devam</button></div>`, 'center-wrap');
+  const inp = document.getElementById('codein'); inp.addEventListener('keydown', e => { if (e.key === 'Enter') act.codeok(); }); if (!db.code) setTimeout(() => inp.focus(), 300);
+}
+function entry() { if (!db.code) return codeView(); homeView(); syncPost(); }   // başlangıç sınavı yapılmadan menüde yalnız Başla açıktır (diğerleri kilitli)
 
 function examIntroView() {
   const n = Math.min(EXAM_LEN, content.questions.length), min = Math.round(n * EXAM_SEC_PER_Q / 60);
@@ -1682,9 +1726,15 @@ const act = {
     try { await navigator.clipboard.writeText(t); } catch (e) { const a = document.createElement('textarea'); a.value = t; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); }
     btn.textContent = 'Kopyalandı';
   },
+  codeok() {
+    const inp = document.getElementById('codein'), v = (inp.value || '').toUpperCase().replace(/\s+/g, '');
+    if (!/^[A-Z0-9ĞÜŞİÖÇ_-]{2,12}$/.test(v)) { inp.classList.add('bad'); setTimeout(() => inp.classList.remove('bad'), 700); return; }
+    db.code = v; save(); syncPost(); homeView();
+  },
+  code: codeView,
   reset() {
     if (!confirm('Bu tabletteki tüm kayıtlar silinsin mi? (Yeni öğrenci için temiz başlar)')) return;
-    db.students = {}; db.games = {}; db.path = null; save(); entry();
+    db.students = {}; db.games = {}; db.path = null; db.road = {}; db.code = ''; db.badgeSeen = 0; save(); entry();
   },
 };
 Object.assign(act, window.GAME_ACT || {});
