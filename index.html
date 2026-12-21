@@ -508,6 +508,11 @@ button.gapc.tsel.on .tgo{transform:rotate(90deg);opacity:.9}
 .codein:focus{border-color:#8FB4E3}
 .codein.bad{border-color:#E5434F;animation:shake .4s}
 @keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
+
+/* soru ekranında sağ üstte sesli okuma açma/kapama */
+.mutebtn{margin-left:auto}
+.qtop .progress+.mutebtn,.qtop .clock+.mutebtn{margin-left:0}
+.mutebtn.off{background:#F2EEE6;color:#B8B2A4}
 </style>
 </head>
 <body>
@@ -880,6 +885,7 @@ const COL = {
 };
 const ICON = {
   speak: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7"/>',
+  speakoff: '<path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/>',
   close: '<path d="M6 6l12 12M18 6L6 18"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   next: '<path d="M9 5l7 7-7 7"/>',
@@ -891,6 +897,7 @@ const ICON = {
   ayar: '<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
   kilit: '<rect x="5" y="11" width="14" height="10" rx="3"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
 };
+const muteBtn = () => `<button class="icon-btn mutebtn${db.mute ? ' off' : ''}" data-act="mutet" aria-label="Sesli okuma" aria-pressed="${!db.mute}">${icon(db.mute ? 'speakoff' : 'speak')}</button>`;
 const icon = n => `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[n]}</svg>`;
 const STAR = on => `<svg viewBox="-1 -1 2 2" aria-hidden="true"><polygon points="${poly(5, 0.95, -Math.PI / 2, 0.42)}" fill="${on ? '#F7DA85' : '#E9E5DD'}" stroke="${on ? '#DCBC5C' : '#D8D3C9'}" stroke-width="0.08" stroke-linejoin="round"/></svg>`;
 const poly = (n, r, a0, inner) => Array.from({ length: n * (inner ? 2 : 1) }, (_, i) => {
@@ -1035,7 +1042,8 @@ function trVoices() {
   };
   return speechSynthesis.getVoices().filter(v => /^tr/i.test(v.lang)).sort((a, b) => score(b) - score(a));
 }
-/* Tek ses: ilk seçilen ses kaydedilir ve hep aynı kullanılır; sesler henüz yüklenmediyse okuma bekletilir (varsayılan sese düşmez) */
+if ('speechSynthesis' in window) { speechSynthesis.getVoices(); speechSynthesis.onvoiceschanged = () => pickVoice(); }   // ses listesi önceden yüklensin
+/* Tek ses: ilk seçilen ses kaydedilir ve hep aynı kullanılır; sesler henüz yüklenmediyse cihazın varsayılan Türkçe sesiyle hemen okunur */
 function pickVoice() {
   const all = trVoices();
   const v = all.find(v => v.name === db.voice) || all[0] || null;
@@ -1045,13 +1053,9 @@ function pickVoice() {
 function speak(text, force) {
   if ((db.mute && !force) || !('speechSynthesis' in window)) return;
   try {
-    speechSynthesis.cancel();
+    speechSynthesis.cancel(); speechSynthesis.resume();   // dokunuş anında hemen okunur (bekletilirse iPad/Chrome sesi engeller)
     const clean = String(text).replace(/\.{3}|…/g, ' boşluk ').replace(/\s+/g, ' ').trim();
     const v = pickVoice();
-    if (!v && !speak.waited && speechSynthesis.getVoices().length === 0) {
-      speak.waited = true; const go = () => { speechSynthesis.onvoiceschanged = null; speak(text, force); };
-      speechSynthesis.onvoiceschanged = go; setTimeout(() => { if (speechSynthesis.onvoiceschanged === go) go(); }, 800); return;
-    }
     /* cümle cümle, aralarında kısa nefes payı: robotik akış yerine yumuşak okuma */
     const parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
     parts.map(t => t.trim()).filter(Boolean).forEach(t => {
@@ -1361,6 +1365,7 @@ function renderQuestion() {
   view(`<header class="qtop">
       <button class="icon-btn" data-act="home" aria-label="Çık">${icon('close')}</button>
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${Q.list.length}" aria-valuenow="${Q.i}"><i style="width:${Q.i / Q.list.length * 100}%"></i></div>
+      ${muteBtn()}
     </header>
     <section class="qbody t-${q.type}">
       ${promptHTML(q, 'speak')}
@@ -1503,6 +1508,7 @@ function renderExamQuestion() {
       <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${Q.list.length}" aria-valuenow="${Q.i}"><i style="width:${Q.i / Q.list.length * 100}%"></i></div>
       <span class="count">${Q.i + 1}/${Q.list.length}</span>
       <span class="clock${left <= 300 ? ' low' : ''}" id="clock">${clockText(left)}</span>
+      ${muteBtn()}
     </header>
     <section class="qbody t-${q.type}">
       ${promptHTML(q, 'xspeak')}
@@ -1679,6 +1685,10 @@ function summaryText() {
 const act = {
   retry: loadContent,
   home: () => { window.speechSynthesis?.cancel(); entry(); },
+  mutet() {
+    db.mute = !db.mute; save(); if (db.mute) window.speechSynthesis?.cancel();
+    document.querySelectorAll('.mutebtn').forEach(b => { b.classList.toggle('off', db.mute); b.setAttribute('aria-pressed', String(!db.mute)); b.innerHTML = icon(db.mute ? 'speakoff' : 'speak'); });
+  },
   mute: () => { db.mute = !db.mute; save(); settingsView(); },
   settings: settingsView,
   topics: topicsView,
