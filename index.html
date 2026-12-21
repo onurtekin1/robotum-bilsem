@@ -1050,21 +1050,25 @@ function pickVoice() {
   if (v && db.voice !== v.name) { db.voice = v.name; save(); }
   return v;
 }
-function speak(text, force) {
+let speakLog = '';   // Ayarlar > Ses sınaması için son durum
+function speak(text, force, noVoice) {
   if ((db.mute && !force) || !('speechSynthesis' in window)) return;
   try {
-    speechSynthesis.cancel(); speechSynthesis.resume();   // dokunuş anında hemen okunur (bekletilirse iPad/Chrome sesi engeller)
+    const ss = speechSynthesis;
+    if (ss.speaking || ss.pending) ss.cancel();   // yalnız konuşma varsa kes (hemen cancel+speak bazı Android sürümlerinde yeni konuşmayı da siler)
+    ss.resume();
     const clean = String(text).replace(/\.{3}|…/g, ' boşluk ').replace(/\s+/g, ' ').trim();
-    const v = pickVoice();
-    /* cümle cümle, aralarında kısa nefes payı: robotik akış yerine yumuşak okuma */
-    const parts = clean.match(/[^.!?]+[.!?]*/g) || [clean];
-    parts.map(t => t.trim()).filter(Boolean).forEach(t => {
-      const u = new SpeechSynthesisUtterance(t); u.lang = 'tr-TR'; u.rate = 0.82; u.pitch = 1.12; u.volume = 0.95;
-      if (v) u.voice = v;
-      speechSynthesis.speak(u);
-    });
-  } catch (e) { /* ses yoksa sessiz devam */ }
+    const u = new SpeechSynthesisUtterance(clean); u.lang = 'tr-TR'; u.rate = 0.82; u.pitch = 1.12;
+    const v = noVoice ? null : pickVoice(); if (v) u.voice = v;
+    let started = false;
+    u.onstart = () => { started = true; speakLog = 'çalıyor' + (v ? ' (' + v.name + ')' : ''); };
+    u.onerror = e => { speakLog = 'hata: ' + (e.error || '?'); if (v && !started) speak(text, force, true); };   // seçilen ses çalmazsa cihazın varsayılan sesiyle yeniden dene (iPad)
+    ss.speak(u);   // dokunuş anında, tek parça: iPad/Chrome bekletilen ya da parçalı konuşmayı engelleyebilir
+    if (v && !noVoice) setTimeout(() => { if (!started && !ss.speaking) { ss.cancel(); speak(text, force, true); } }, 1800);   // başlamadıysa sessiz kalma
+  } catch (e) { speakLog = 'hata: ' + e.message; }
 }
+/* iPad/iPhone: sayfa ilk dokunuşta sessiz bir konuşma başlatır; sonrasında otomatik okuma (soru açılınca) da izin alır */
+document.addEventListener('pointerdown', () => { try { const u = new SpeechSynthesisUtterance(' '); u.volume = 0; u.lang = 'tr-TR'; speechSynthesis.speak(u); } catch (e) { /* ses yok */ } }, { once: true });
 
 /* ------------------------------------------------------------------ içerik (internetten) */
 async function loadContent() {
@@ -1326,6 +1330,7 @@ function settingsView() {
       <button class="srow" data-act="mute"><span>Sesli okuma</span><span class="sw${db.mute ? '' : ' on'}" role="switch" aria-checked="${!db.mute}"><i></i></span></button>
       <div class="srow grade"><span>Sınıf</span><span class="gsel">${[1, 2, 3].map(g => `<button class="gbtn${(db.grade || 1) === g ? ' on' : ''}" data-act="grade" data-g="${g}">${g}</button>`).join('')}</span></div>
       <h2 class="sec">Veli / Öğretmen</h2>
+      <button class="srow" data-act="sestest"><span>Ses sınaması</span><span class="chip-btn" id="sesdurum">${window.speechSynthesis ? trVoices().length + ' ses' : 'yok'}</span></button>
       <button class="srow" data-act="code"><span>Öğrenci kodu</span><span class="chip-btn">${esc(db.code || '-')}</span></button>
       <button class="srow" data-act="report"><span>Gelişim raporu</span>${icon('next')}</button>
       <button class="srow" data-act="copy"><span>Veli özetini kopyala</span>${icon('next')}</button>
@@ -1685,6 +1690,11 @@ function summaryText() {
 const act = {
   retry: loadContent,
   home: () => { window.speechSynthesis?.cancel(); entry(); },
+  sestest() {
+    speakLog = 'bekleniyor'; speak('Merhaba, ben senin robot arkadaşınım.', true);
+    const el = document.getElementById('sesdurum'); let n = 0;
+    const t = setInterval(() => { if (++n > 8 && speakLog === 'bekleniyor') speakLog = speechSynthesis.speaking ? 'konuşuyor' : 'ses gelmedi'; if (el) el.textContent = speakLog + ' · ' + trVoices().length + ' ses'; if (n > 8 || /çalıyor|hata|konuşuyor|gelmedi/.test(speakLog)) clearInterval(t); }, 400);
+  },
   mutet() {
     db.mute = !db.mute; save(); if (db.mute) window.speechSynthesis?.cancel();
     document.querySelectorAll('.mutebtn').forEach(b => { b.classList.toggle('off', db.mute); b.setAttribute('aria-pressed', String(!db.mute)); b.innerHTML = icon(db.mute ? 'speakoff' : 'speak'); });
