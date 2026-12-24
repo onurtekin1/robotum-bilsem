@@ -506,6 +506,7 @@ button.gapc.tsel.on .tgo{transform:rotate(90deg);opacity:.9}
 .codev .rb{width:min(40vw,170px);height:auto}
 .codein{width:min(80vw,320px);font:inherit;font-weight:900;font-size:clamp(26px,6vw,36px);text-align:center;letter-spacing:.12em;text-transform:uppercase;padding:14px 16px;border:3px solid var(--line,#E3DDCF);border-radius:20px;background:#fff;color:var(--ink,#2B2B3A);outline:none}
 .codein:focus{border-color:#8FB4E3}
+.codein::placeholder{font-size:.7em;letter-spacing:normal;text-transform:none;color:#A9A397}
 .codein.bad{border-color:#E5434F;animation:shake .4s}
 @keyframes shake{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}
 
@@ -1341,7 +1342,7 @@ function settingsView() {
       <div class="srow grade"><span>Sınıf</span><span class="gsel">${[1, 2, 3].map(g => `<button class="gbtn${(db.grade || 1) === g ? ' on' : ''}" data-act="grade" data-g="${g}">${g}</button>`).join('')}</span></div>
       <h2 class="sec">Veli / Öğretmen</h2>
       ${MAGAZA ? '' : `<button class="srow" data-act="sestest"><span>Ses sınaması</span><span class="chip-btn" id="sesdurum">${window.speechSynthesis ? trVoices().length + ' ses' : 'yok'}</span></button>
-      <button class="srow" data-act="code"><span>Öğrenci kodu</span><span class="chip-btn">${esc(db.code || '-')}</span></button>`}
+      <button class="srow" data-act="code"><span>İsim</span><span class="chip-btn">${esc(db.code || '-')}</span></button>`}
       <button class="srow" data-act="report"><span>Gelişim raporu</span>${icon('next')}</button>
       <button class="srow" data-act="copy"><span>Veli özetini kopyala</span>${icon('next')}</button>
       <button class="srow danger" data-act="reset"><span>Kayıtları sil (yeni öğrenci)</span>${icon('next')}</button>
@@ -1461,9 +1462,9 @@ function syncSoon() { if (SYNC_URL && !syncT) syncT = setTimeout(syncPost, 15000
 document.addEventListener('visibilitychange', () => { if (document.hidden) syncPost(); });
 addEventListener('online', syncPost);
 
-/* öğrenci kodu: öğretmen ilk açılışta yazar; tabloda bu kodla izlenir */
+/* öğrenci ismi: ilk açılışta yazılır; tabloda bu isimle izlenir (db.code; eskiden girilen kodlar aynen kalır) */
 function codeView() {
-  view(`<div class="center codev">${MASCOT}<input id="codein" class="codein" type="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="12" placeholder="Kod" value="${esc(db.code || '')}"><button class="btn big" data-act="codeok">Devam</button></div>`, 'center-wrap');
+  view(`<div class="center codev">${MASCOT}<input id="codein" class="codein" type="text" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false" maxlength="20" placeholder="İsminizi girin" value="${esc(db.code || '')}"><button class="btn big" data-act="codeok">Devam</button></div>`, 'center-wrap');
   const inp = document.getElementById('codein'); inp.addEventListener('keydown', e => { if (e.key === 'Enter') act.codeok(); }); if (!db.code) setTimeout(() => inp.focus(), 300);
 }
 function entry() { if (!db.code && !MAGAZA) return codeView(); homeView(); syncPost(); }   // başlangıç sınavı yapılmadan menüde yalnız Başla açıktır (diğerleri kilitli)
@@ -1760,8 +1761,8 @@ const act = {
     btn.textContent = 'Kopyalandı';
   },
   codeok() {
-    const inp = document.getElementById('codein'), v = (inp.value || '').toUpperCase().replace(/\s+/g, '');
-    if (!/^[A-Z0-9ĞÜŞİÖÇ_-]{2,12}$/.test(v)) { inp.classList.add('bad'); setTimeout(() => inp.classList.remove('bad'), 700); return; }
+    const inp = document.getElementById('codein'), v = (inp.value || '').trim().replace(/\s+/g, ' ').toLocaleUpperCase('tr-TR');
+    if (!/^[A-Z0-9ĞÜŞİÖÇÂÎÛ _-]{2,20}$/.test(v)) { inp.classList.add('bad'); setTimeout(() => inp.classList.remove('bad'), 700); return; }
     db.code = v; save(); syncPost(); homeView();
   },
   code: codeView,
